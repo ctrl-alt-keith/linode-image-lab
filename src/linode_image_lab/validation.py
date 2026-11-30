@@ -74,6 +74,15 @@ def is_text_path(path: Path) -> bool:
     return path.suffix in TEXT_SUFFIXES or path.name == "Makefile"
 
 
+def has_symlink_component(path: Path, root: Path) -> bool:
+    for component in (path, *path.parents):
+        if component == root:
+            break
+        if component.is_symlink():
+            return True
+    return False
+
+
 def iter_scanned_files(root: Path) -> list[Path]:
     if not (root / ".git").exists():
         return iter_local_files(root)
@@ -107,7 +116,10 @@ def iter_scanned_files(root: Path) -> list[Path]:
 
 
 def iter_scanned_text_files(root: Path) -> list[Path]:
-    return [path for path in iter_scanned_files(root) if is_text_path(path) and not path.is_symlink()]
+    return [
+        path for path in iter_scanned_files(root)
+        if is_text_path(path) and not has_symlink_component(path, root)
+    ]
 
 
 def is_under(path: Path, parent: Path) -> bool:
@@ -131,7 +143,7 @@ def scan_public_safety(root: Path) -> list[str]:
     findings.extend(
         f"{path.relative_to(root)}: symbolic links are not allowed on the public-safety scan surface"
         for path in iter_scanned_files(root)
-        if path.is_symlink()
+        if has_symlink_component(path, root)
     )
     for path in iter_scanned_text_files(root):
         text = path.read_text(encoding="utf-8")
