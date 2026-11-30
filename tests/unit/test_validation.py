@@ -159,6 +159,35 @@ class ValidationTests(unittest.TestCase):
         )
         self.assertNotIn(email_like, "\n".join(findings))
 
+    def test_reports_tracked_symlinked_ancestor_without_reading_target(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as external_tmp:
+            root = Path(tmp)
+            subprocess.run(
+                ["git", "init", "-q"], cwd=root, check=True, stdout=subprocess.DEVNULL
+            )
+            docs = root / "docs"
+            docs.mkdir()
+            tracked = docs / "guide.md"
+            tracked.write_text("# Synthetic guide\n", encoding="utf-8")
+            subprocess.run(["git", "add", "docs/guide.md"], cwd=root, check=True)
+            tracked.unlink()
+            docs.rmdir()
+            external = Path(external_tmp)
+            email_like = "person" + "@" + "example.com"
+            (external / "guide.md").write_text(f"contact {email_like}\n", encoding="utf-8")
+            docs.symlink_to(external, target_is_directory=True)
+
+            findings = scan_public_safety(root)
+
+        self.assertCountEqual(
+            findings,
+            [
+                "docs: symbolic links are not allowed on the public-safety scan surface",
+                "docs/guide.md: symbolic links are not allowed on the public-safety scan surface",
+            ],
+        )
+        self.assertNotIn("email-like value", "\n".join(findings))
+
 
 if __name__ == "__main__":
     unittest.main()
