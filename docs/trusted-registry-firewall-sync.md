@@ -105,9 +105,10 @@ For routine scheduled runs, add `--output-format summary`. This emits one JSON
 object with outcome version, status, execution mode, registry timestamps, and
 CIDR/change counts. It excludes CIDRs, the provider request payload, firewall
 ID, bucket, and object key. Runtime failures after argument parsing exit
-nonzero and emit `status: failed`; when failure occurs before planning,
-registry timestamps and counts are absent. Argument-parser errors exit 2 and
-do not emit JSON.
+nonzero and emit `status: failed`. If an update was attempted, `update_outcome`
+reports `rejected` for a documented HTTP rejection or `uncertain` if the
+outcome is unknown. Failures before planning omit registry timestamps and
+counts. Argument-parser errors exit 2 without JSON.
 Do not use the summary as an operator approval view. The default `manifest`
 format remains the full protected dry-run evidence. `--manifest-file` writes the
 selected format, so a scheduled Job should omit it unless an approved evidence
@@ -164,6 +165,11 @@ one rule uses the managed label, the command fails closed and does not update
 the firewall.
 
 ## Rollback And Recovery
+
+On an uncertain update, use the documented [firewall rules GET](provider-assumptions.md)
+to read back the current rules before retrying. Compare the managed rule with
+the plan and compare the unmanaged rules and policies with the pre-write export.
+Keep the readback in protected storage.
 
 Before execute, save the dry-run manifest and current firewall export from your
 normal operator tooling if rollback evidence is needed.
