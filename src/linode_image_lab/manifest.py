@@ -49,6 +49,8 @@ def utc_now() -> datetime:
 
 
 def format_timestamp(value: datetime) -> str:
+    if value.utcoffset() is None:
+        raise ValueError("timestamp must be timezone-aware")
     return value.astimezone(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 

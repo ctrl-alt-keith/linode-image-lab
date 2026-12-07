@@ -115,6 +115,12 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(resolve_ttl("2w", now=now), "2026-06-03T12:30:45Z")
         self.assertEqual(resolve_ttl("45s", now=now), "2026-05-20T12:31:30Z")
 
+    def test_rejects_naive_ttl_clock(self) -> None:
+        now = datetime(2026, 5, 20, 12, 30, 45)
+        for ttl in (None, "1h"):
+            with self.subTest(ttl=ttl), self.assertRaisesRegex(ValueError, "timezone-aware"):
+                resolve_ttl(ttl, now=now)
+
     def test_normalizes_absolute_ttl_to_utc_timestamp(self) -> None:
         self.assertEqual(
             resolve_ttl("2030-01-01T02:30:00+02:30"),
