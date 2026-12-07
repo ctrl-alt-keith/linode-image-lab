@@ -263,6 +263,7 @@ class LinodeClient:
             rules,
             retry=False,
             operation="update_firewall_rules",
+            expected_status=200,
         )
 
     def get_lke_cluster(self, cluster_id: int) -> dict[str, Any]:
@@ -497,6 +498,7 @@ class LinodeClient:
         allow_empty: bool = False,
         retry: bool = False,
         operation: str | None = None,
+        expected_status: int | None = None,
     ) -> dict[str, Any]:
         body = None if payload is None else json.dumps(payload).encode("utf-8")
         attempts = self._retry_attempt_limit(retry)
@@ -516,6 +518,9 @@ class LinodeClient:
 
             try:
                 with urlopen(request, timeout=self.timeout_seconds) as response:
+                    if expected_status is not None and response.getcode() != expected_status:
+                        raise LinodeApiError("Linode API returned an unexpected success status",
+                                             failure_kind="response_parse")
                     response_body = response.read()
                 break
             except HTTPError as exc:

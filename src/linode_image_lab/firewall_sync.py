@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Protocol
 
-from .linode_api import LinodeClient, LinodeClientProtocol, LinodePreflightError
+from .linode_api import LinodeApiError, LinodeClient, LinodeClientProtocol, LinodePreflightError
 from .manifest import PROJECT
 from .registry_version_selection import version_proof
 from .trusted_registry import (
@@ -146,9 +146,21 @@ def firewall_sync_plan(
         raise FirewallSyncError("firewall-sync pre-write verification failed", plan) from exc
 
     try:
-        sync_client.update_firewall_rules(options.firewall_id, plan["provider_payload"])
-    except ValueError as exc:
-        raise FirewallSyncError("firewall-sync --execute failed", plan) from exc
+        acknowledgement = sync_client.update_firewall_rules(options.firewall_id, plan["provider_payload"])
+        normalize_firewall_rules(acknowledgement)
+    except (ValueError, RecursionError) as exc:
+        if (
+            isinstance(exc, LinodeApiError)
+            and exc.failure_kind == "http_response"
+            and exc.status_code in (400, 401, 403, 404)
+        ):
+            plan["status"] = "rejected"
+            plan["message"] = "firewall-sync update was rejected by the Linode API"
+        else:
+            plan["status"] = "uncertain"
+            plan["message"] = "firewall-sync update outcome is uncertain; read back the firewall rules before retrying"
+            plan["safety"]["mutates"] = None
+        raise FirewallSyncError(plan["message"], plan) from None
 
     plan["status"] = "applied"
     plan["message"] = "trusted registry firewall sync applied managed rule changes"
@@ -237,6 +249,8 @@ def build_firewall_sync_manifest(
 
 
 def normalize_firewall_rules(rules: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(rules, dict):
+        raise FirewallSyncError("Linode firewall rules response is invalid")
     inbound = rules.get("inbound")
     outbound = rules.get("outbound")
     inbound_policy = rules.get("inbound_policy")
@@ -245,7 +259,7 @@ def normalize_firewall_rules(rules: dict[str, Any]) -> dict[str, Any]:
         raise FirewallSyncError("Linode firewall inbound rules response is invalid")
     if not isinstance(outbound, list) or not all(isinstance(rule, dict) for rule in outbound):
         raise FirewallSyncError("Linode firewall outbound rules response is invalid")
-    if inbound_policy not in {"ACCEPT", "DROP"} or outbound_policy not in {"ACCEPT", "DROP"}:
+    if inbound_policy not in ("ACCEPT", "DROP") or outbound_policy not in ("ACCEPT", "DROP"):
         raise FirewallSyncError("Linode firewall rules policy response is invalid")
     return {
         "inbound": [dict(rule) for rule in inbound],
@@ -409,6 +423,8 @@ def routine_outcome(
         "execution_mode": "execute" if execute else "dry-run",
     }
     if manifest is not None:
+        if failed and manifest["status"] in {"rejected", "uncertain"}:
+            outcome["update_outcome"] = manifest["status"]
         outcome["planned_action"] = manifest["planned_action"]
         outcome["registry_generated_at"] = manifest["registry"]["generated_at"]
         outcome["registry_valid_until"] = manifest["registry"]["valid_until"]

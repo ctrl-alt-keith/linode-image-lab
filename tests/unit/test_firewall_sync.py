@@ -4,9 +4,10 @@ import datetime as dt
 import json
 from pathlib import Path
 import unittest
-from contextlib import redirect_stdout
-from io import StringIO
-from unittest.mock import patch
+from contextlib import nullcontext, redirect_stdout
+from io import BytesIO, StringIO
+from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
 from linode_image_lab.cli import main
 from linode_image_lab.firewall_sync import (
@@ -15,6 +16,7 @@ from linode_image_lab.firewall_sync import (
     firewall_sync_plan,
 )
 from linode_image_lab.firewall_sync import routine_outcome
+from linode_image_lab.linode_api import LinodeClient
 from linode_image_lab.trusted_registry import validate_registry
 
 
@@ -41,7 +43,7 @@ class FakeFirewallClient:
         if self.update_failure:
             raise ValueError("provider response included private details")
         self.updates.append(rules)
-        return {}
+        return rules
 
 
 def registry_payload() -> dict[str, object]:
@@ -572,7 +574,7 @@ class FirewallSyncTests(unittest.TestCase):
         self.assertIn("inbound rules response is invalid", error.getvalue())
         self.assertNotIn("usage:", error.getvalue())
 
-    def test_cli_execute_update_failure_emits_safe_unapplied_plan(self) -> None:
+    def test_cli_execute_unknown_update_failure_emits_uncertain_manifest(self) -> None:
         client = FakeFirewallClient(firewall_rules(), update_failure=True)
         output = StringIO()
         error = StringIO()
@@ -605,9 +607,10 @@ class FirewallSyncTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(client.update_attempts, 1)
         self.assertEqual(client.updates, [])
-        self.assertEqual(payload["status"], "planned")
+        self.assertEqual(payload["status"], "uncertain")
+        self.assertIsNone(payload["safety"]["mutates"])
         self.assertNotIn("applied", payload)
-        self.assertEqual(error.getvalue().splitlines()[-1], "firewall-sync --execute failed")
+        self.assertIn("read back the firewall rules before retrying", error.getvalue())
         self.assertNotIn("provider response included private details", payload_text)
         self.assertNotIn("provider response included private details", error.getvalue())
 
@@ -685,7 +688,7 @@ class RoutineOutcomeTests(unittest.TestCase):
 
     def run_summary(
         self,
-        client: FakeFirewallClient,
+        client: FakeFirewallClient | LinodeClient,
         registry: dict[str, object],
         *,
         execute: bool = False,
@@ -732,14 +735,62 @@ class RoutineOutcomeTests(unittest.TestCase):
         self.assertTrue(outcome["applied"])
         self.assertEqual(len(client.updates), 1)
 
-    def test_execute_failure_summary_does_not_claim_application(self) -> None:
-        client = FakeFirewallClient(firewall_rules(), update_failure=True)
-        code, outcome, error = self.run_summary(client, registry_payload(), execute=True)
-        self.assertEqual(code, 1)
-        self.assertEqual(outcome["status"], "failed")
-        self.assertNotIn("applied", outcome)
-        self.assertIn("firewall-sync --execute failed", error)
-        self.assertEqual(client.update_attempts, 1)
+    def test_execute_summary_reports_update_outcomes_without_retry(self) -> None:
+        read_body = json.dumps(firewall_rules()).encode()
+        invalid_policy = json.dumps({**firewall_rules(), "outbound_policy": []}).encode()
+        private_detail = "synthetic-private-update-detail"
+        error_body = json.dumps({"errors": [{"reason": private_detail}]}).encode()
+        for name, status, body, expected in (
+            ("acknowledged", 200, None, None),
+            ("validation rejection", 400, error_body, "rejected"),
+            ("authentication rejection", 401, error_body, "rejected"),
+            ("permission rejection", 403, error_body, "rejected"),
+            ("missing target", 404, error_body, "rejected"),
+            ("request timeout response", 408, error_body, "uncertain"),
+            ("rate limited response", 429, error_body, "uncertain"),
+            ("unexpected client error", 418, error_body, "uncertain"),
+            ("server error", 503, error_body, "uncertain"),
+            ("lost acknowledgement", None, None, "uncertain"),
+            ("unexpected success status", 202, read_body, "uncertain"),
+            ("malformed acknowledgement", 200, private_detail.encode(), "uncertain"),
+            ("wrong response shape", 200, error_body, "uncertain"),
+            ("empty acknowledgement", 200, b"", "uncertain"),
+            ("invalid policy type", 200, invalid_policy, "uncertain"),
+        ):
+            with self.subTest(name=name):
+                def open_request(request, *, timeout):
+                    if request.get_method() == "GET":
+                        return nullcontext(Mock(**{"read.return_value": read_body}))
+                    if status is None:
+                        return nullcontext(Mock(**{"getcode.return_value": 200,
+                                                   "read.side_effect": TimeoutError(private_detail)}))
+                    if status >= 400:
+                        raise HTTPError(request.full_url, status, private_detail, {}, BytesIO(body))
+                    response_body = request.data if body is None else body
+                    return nullcontext(Mock(**{"getcode.return_value": status, "read.return_value": response_body}))
+
+                client = LinodeClient(token=None, api_base_url="https://api.example/v4")
+                with patch("linode_image_lab.linode_api.urlopen", side_effect=open_request) as transport:
+                    code, outcome, error = self.run_summary(client, registry_payload(), execute=True)
+
+                self.assertEqual([call.args[0].get_method() for call in transport.call_args_list], ["GET", "GET", "PUT"])
+                self.assertEqual(outcome["outcome_version"], 1)
+                if expected is None:
+                    self.assertEqual(code, 0)
+                    self.assertEqual(outcome["status"], "applied")
+                    self.assertTrue(outcome["applied"])
+                    self.assertNotIn("update_outcome", outcome)
+                else:
+                    self.assertEqual(code, 1)
+                    self.assertEqual(outcome["status"], "failed")
+                    self.assertEqual(outcome["update_outcome"], expected)
+                    self.assertNotIn("applied", outcome)
+                    self.assertNotIn(private_detail, json.dumps(outcome))
+                    self.assertNotIn(private_detail, error)
+                    if expected == "uncertain":
+                        self.assertIn("read back the firewall rules before retrying", error)
+                    else:
+                        self.assertIn("rejected by the Linode API", error)
 
     def test_stale_registry_summary_fails_without_update(self) -> None:
         client = FakeFirewallClient(firewall_rules())
@@ -748,6 +799,7 @@ class RoutineOutcomeTests(unittest.TestCase):
         code, outcome, error = self.run_summary(client, registry)
         self.assertEqual(code, 1)
         self.assertEqual(outcome["status"], "failed")
+        self.assertNotIn("update_outcome", outcome)
         self.assertNotIn("change_counts", outcome)
         self.assertEqual(error, "firewall-sync failed\n")
         self.assertEqual(client.updates, [])

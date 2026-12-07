@@ -29,6 +29,9 @@ class FakeHTTPResponse:
     def __exit__(self, *args: object) -> None:
         return None
 
+    def getcode(self) -> int:
+        return 200
+
     def read(self) -> bytes:
         if isinstance(self.body, bytes):
             return self.body
