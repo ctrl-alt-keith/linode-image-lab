@@ -29,15 +29,19 @@ Config files are parsed with the Python standard library TOML parser and must
 declare `schema_version = 1`. Unknown keys fail, and secret-like keys fail even
 when they appear in a table that is not used by the selected command.
 
-Supported config values are limited to region defaults, TTL, source image,
-existing custom image id, Linode type, an existing firewall id for deploy
-instances, explicit public SSH authorized keys for deploy instances, an
-explicit `[deploy].user_data_file` path for deploy metadata user data, and an
-artifact-facing image project tag value for captured custom images. Config
-cannot set `--execute`, `--discover`, preservation flags, run ids, lifecycle tag
-keys, image labels, tokens, passwords, private SSH keys, root passwords, inline
-metadata, inline cloud-init data, or inline user-data. Raw authorized key
-contents and raw or Base64-encoded user data are not serialized in CLI output.
+Supported config values include region defaults, TTL, source image, existing
+custom image id, Linode type, an existing firewall id for deploy instances,
+explicit public SSH authorized keys for deploy instances, an explicit
+`[deploy].user_data_file` path for deploy metadata user data, and an
+artifact-facing image project tag value for captured custom images. The
+`[firewall-sync]`, `[acl-sync]`, and `[service-acl-sync]` tables also accept
+their command's target and Trusted Network Registry source settings. These
+settings identify an existing firewall, LKE cluster, or Kubernetes Service;
+they do not provide credentials. Config cannot set `--execute`, `--discover`,
+preservation flags, run ids, lifecycle tag keys, image labels, tokens,
+passwords, private SSH keys, root passwords, inline metadata, inline
+cloud-init data, or inline user-data. Raw authorized key contents and raw or
+Base64-encoded user data are not serialized in CLI output.
 
 Config loading and validation happen before token lookup. Execute mode and
 `cleanup --discover` still require `LINODE_TOKEN` from the environment or
