@@ -18,12 +18,13 @@ from unittest.mock import Mock, PropertyMock, patch
 from urllib.parse import parse_qs, urlsplit
 
 from linode_image_lab.acl_reconcile import (
-    EXACT_WAN_WRITE_WINDOW, ACLReconcileError, MerakiWanEvidence, WanObservation, WanSource,
+    EXACT_WAN_WRITE_WINDOW, ACLReconcileError, MerakiWanEvidence, RecoverySource, WanObservation, WanSource,
     apply_reviewed_exact_wan_acl, bind_wan_observations, host_route,
     preview_dashboard_wans, preview_exact_wan_acl, reconcile_acl, reconcile_exact_wan_acl,
     run_supervised_exact_wan_cutover,
 )
 from linode_image_lab.cli import main
+from linode_image_lab.acl_wan_command import reconcile_configured_wans
 from linode_image_lab.linode_api import LinodeApiError, LinodeClient
 from linode_image_lab.registry_version_selection import RegistryVersionSelection
 from linode_image_lab.trusted_registry import RegistryFetchError
@@ -86,9 +87,18 @@ class FakeACL:
         self.stale_after_put = False
         self.drift_at_read = None
         self.stale = None
+        self.recovery_identity = {
+            "id": 67890, "label": "synthetic-relay", "region": "us-test",
+            "status": "running", "ipv4": ["192.0.2.44"],
+        }
+        self.recovery_reads = 0
 
     def get_lke_cluster(self, cluster_id) -> dict:
         return {"id": 12345, "label": "synthetic-cluster"}
+
+    def get_instance_network_identity(self, instance_id) -> dict:
+        self.recovery_reads += 1
+        return deepcopy(self.recovery_identity)
 
     def get_lke_control_plane_acl(self, cluster_id) -> dict:
         self.reads += 1
@@ -380,6 +390,24 @@ class PublicHostValidationTest(unittest.TestCase):
             with self.subTest(route=route), self.assertRaisesRegex(ACLReconcileError, "invalid_source_host"):
                 host_route(route)
 
+    def test_recovery_config_and_flag_are_both_required(self) -> None:
+        base = ('schema_version = 1\n[acl-sync]\ncluster_id = 12345\n'
+                'cluster_label = "synthetic-cluster"\n'
+                'registry_endpoint_url = "https://us-east-1.linodeobjects.com"\n'
+                'registry_bucket = "example-bucket"\nregistry_object_key = "registry.json"\n')
+        recovery = ('recovery_instance_id = 67890\nrecovery_instance_label = "synthetic-relay"\n'
+                    'recovery_instance_region = "us-test"\nrecovery_ipv4 = "192.0.2.44/32"\n')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "acl-sync.toml"
+            for text, required in ((base, True), (base + recovery, False),
+                                   (base + 'recovery_instance_id = 67890\n', True)):
+                path.write_text(text)
+                with self.subTest(required=required, text=text), patch.object(
+                    LinodeClient, "from_env",
+                ) as token, self.assertRaisesRegex(ACLReconcileError, "^recovery_source_flag_or_config_missing$"):
+                    reconcile_configured_wans(str(path), require_recovery_source=required)
+                token.assert_not_called()
+
 
 class WanObservationBindingTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -527,6 +555,74 @@ class WanObservationBindingTest(unittest.TestCase):
         client = FakeACL(Path.cwd())
         client.acl["addresses"]["ipv6"] = []
         return client
+
+    def test_recovery_source_adds_one_verified_host_and_preserves_wans(self) -> None:
+        client = self.exact_writer_client()
+        client.acl["addresses"]["ipv4"] = sorted(route["ipv4"] for route in OBSERVED.values())
+        source = RecoverySource(67890, "synthetic-relay", "us-test", "192.0.2.44/32")
+        with patch("linode_image_lab.trusted_registry.urlopen", side_effect=[
+            registry_response(self.registry), registry_response(self.registry),
+        ]):
+            preview = self.exact_preview(client, recovery_source=source)
+        self.assertEqual(preview["change_counts"], {
+            "additions": {"ipv4": 1, "ipv6": 0}, "removals": {"ipv4": 0, "ipv6": 0},
+        })
+        self.assertEqual(client.recovery_reads, 1)
+        def accept(cluster_id, after):
+            self.assertEqual(cluster_id, 12345)
+            client.acl = deepcopy(after)
+            return {"acl": deepcopy(after)}
+        with patch("linode_image_lab.trusted_registry.urlopen", side_effect=[
+            registry_response(self.registry), registry_response(self.registry),
+        ]), patch.object(client, "update_lke_control_plane_acl", side_effect=accept) as write:
+            result = reconcile_exact_wan_acl(**self.exact_args(client), recovery_source=source)
+        self.assertEqual(result["status"], "enforced")
+        self.assertEqual(set(client.acl["addresses"]["ipv4"]), {
+            "192.0.2.44/32", "198.51.100.2/32", "203.0.113.2/32",
+        })
+        self.assertGreaterEqual(client.recovery_reads, 3)
+        write.assert_called_once()
+
+    def test_recovery_source_rejects_replacement_and_provider_drift(self) -> None:
+        source = RecoverySource(67890, "synthetic-relay", "us-test", "192.0.2.44/32")
+        for changed in (
+            {"id": 67891}, {"status": "offline"}, {"ipv4": ["192.0.2.45"]},
+            {"ipv4": ["192.0.2.44", "192.0.2.45"]},
+        ):
+            client = self.exact_writer_client()
+            client.acl["addresses"]["ipv4"] = sorted(route["ipv4"] for route in OBSERVED.values())
+            client.recovery_identity.update(changed)
+            with self.subTest(changed=changed), patch("linode_image_lab.trusted_registry.urlopen", side_effect=[
+                registry_response(self.registry), registry_response(self.registry),
+            ]), self.assertRaisesRegex(ACLReconcileError, "^recovery_source_unavailable_or_changed$"):
+                self.exact_preview(client, recovery_source=source)
+            self.assertEqual(client.requests, [])
+        client = self.exact_writer_client()
+        client.acl["addresses"]["ipv4"] = ["198.51.100.2/32", "203.0.113.2/32", "192.0.2.45/32"]
+        with patch("linode_image_lab.trusted_registry.urlopen", side_effect=[
+            registry_response(self.registry), registry_response(self.registry),
+        ]), self.assertRaisesRegex(ACLReconcileError, "^unclassified_recovery_baseline$"):
+            self.exact_preview(client, recovery_source=source)
+
+    def test_recovery_source_drift_after_planning_prevents_write(self) -> None:
+        client = self.exact_writer_client()
+        client.acl["addresses"]["ipv4"] = sorted(route["ipv4"] for route in OBSERVED.values())
+        source = RecoverySource(67890, "synthetic-relay", "us-test", "192.0.2.44/32")
+        original = client.get_instance_network_identity
+        def changed_after_first_read(instance_id):
+            identity = original(instance_id)
+            if client.recovery_reads > 1:
+                identity["ipv4"] = ["192.0.2.45"]
+            return identity
+        with patch.object(client, "get_instance_network_identity", side_effect=changed_after_first_read), patch(
+            "linode_image_lab.trusted_registry.urlopen", side_effect=[
+                registry_response(self.registry), registry_response(self.registry),
+            ],
+        ), patch.object(client, "update_lke_control_plane_acl") as write, self.assertRaisesRegex(
+            ACLReconcileError, "^recovery_source_unavailable_or_changed$",
+        ):
+            reconcile_exact_wan_acl(**self.exact_args(client), recovery_source=source)
+        write.assert_not_called()
 
     def test_reviewed_exact_apply_writes_once_inside_session_and_verifies_enforcement(self) -> None:
         client = self.exact_writer_client()

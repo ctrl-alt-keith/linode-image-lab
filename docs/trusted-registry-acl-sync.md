@@ -192,6 +192,39 @@ The exact set removes every extra IPv4 route, including manual recovery
 routes. Suspend scheduling before manual recovery. Apply
 [scheduled monitoring](#scheduled-monitoring).
 
+### Optional provider-verified recovery source
+
+CAK-429 adds one explicit, opt-in recovery host to the recurring exact-set
+writer. Configure all four `[acl-sync]` values in the protected runtime config:
+`recovery_instance_id`, `recovery_instance_label`,
+`recovery_instance_region`, and `recovery_ipv4` (a single public IPv4 `/32`).
+Add `--require-recovery-source` to the scheduled command in the same reviewed
+image/config promotion. The flag and all four values must be present together;
+missing or partial input fails before credential use or any ACL write. Keep the
+original two-WAN command and config unchanged until that promotion.
+
+The writer GETs the exact Linode instance and verifies its ID, label, region,
+running state and sole public IPv4 against the pinned source before planning
+and again before PUT. This requires the existing writer token to have a
+reviewed `view_linode` read grant for that instance. It does not grant the
+relay any provider authority. The proposed ACL consists of the two fresh WAN
+hosts plus this one verified recovery host; an unclassified third route or a
+changed recovery host stops the run. Provider identity is evidence of an
+assigned address, so independently verify the VM's actual outbound source,
+nonshared address, and private forwarding route before approval. On VM
+replacement, update the pinned instance and address through reviewed config,
+after the new source has been verified; never reuse the old pin automatically.
+
+The scheduled writer remains the sole ACL writer. Stage the forwarding role
+and validate its route first. Publish and review the new ACL image, then
+promote that exact digest together with the protected config and required flag
+through the existing GitOps owner. Confirm the active writer and baseline
+from provider readback before promotion. Observe its next scheduled run and
+confirm the enforced three-host policy and revision independently. If
+verification fails, suspend the schedule and inspect provider policy before
+rollback; restore the prior reviewed image/config only after the recovery
+route's disposition is explicit. Never install a manual timed ACL bridge.
+
 The recurring command and supervised cutover read fresh Meraki and Linode data,
 validate the current registry version, and block on live IPv6. A matching
 policy sends no PUT. Otherwise reread the live ACL and start at most one PUT

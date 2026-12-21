@@ -11,7 +11,8 @@ from urllib.parse import quote, urlencode
 from urllib.request import Request
 
 from .acl_reconcile import (
-    ACLReconcileError, MerakiWanEvidence, WanObservation, WanSource, host_route, reconcile_exact_wan_acl,
+    ACLReconcileError, MerakiWanEvidence, RecoverySource, WanObservation, WanSource, host_route,
+    reconcile_exact_wan_acl,
 )
 from .config import load_config, normalize_firewall_id
 from .http_transport import open_without_redirect
@@ -25,7 +26,7 @@ MAX_WAN_RESPONSE = 64 * 1024
 WAN_INTERFACES = ("wan1", "wan2")
 
 
-def reconcile_configured_wans(config_path: str | None) -> dict:
+def reconcile_configured_wans(config_path: str | None, *, require_recovery_source: bool = False) -> dict:
     try:
         config = load_config(config_path)["acl-sync"]
         cluster_id = normalize_firewall_id(config["cluster_id"], "cluster_id")
@@ -34,6 +35,20 @@ def reconcile_configured_wans(config_path: str | None) -> dict:
                              object_key=config["registry_object_key"], region=config.get("registry_region"))
     except (OSError, KeyError, ValueError):
         raise ACLReconcileError("invalid_wan_acl_config") from None
+
+    recovery_keys = {"recovery_instance_id", "recovery_instance_label", "recovery_instance_region", "recovery_ipv4"}
+    if bool(recovery_keys & config.keys()) != require_recovery_source or (
+        require_recovery_source and not recovery_keys <= config.keys()
+    ):
+        raise ACLReconcileError("recovery_source_flag_or_config_missing")
+    try:
+        recovery = (RecoverySource(
+            normalize_firewall_id(config["recovery_instance_id"], "recovery_instance_id"),
+            config["recovery_instance_label"], config["recovery_instance_region"],
+            config["recovery_ipv4"],
+        ) if require_recovery_source else None)
+    except (KeyError, TypeError, ValueError):
+        raise ACLReconcileError("invalid_recovery_source") from None
 
     organization = os.environ.get("MERAKI_ORGANIZATION_ID", "")
     serial = os.environ.get("MERAKI_DEVICE_SERIAL", "")
@@ -56,6 +71,7 @@ def reconcile_configured_wans(config_path: str | None) -> dict:
         read_dashboard=lambda: _read_dashboard_wan_evidence(organization, serial, api_key),
         cluster_id=cluster_id, cluster_label=cluster_label, registry_args=registry_args,
         selection=RegistryVersionSelection(version, secrets.token_bytes(32)), client=client,
+        recovery_source=recovery,
     )
 
 

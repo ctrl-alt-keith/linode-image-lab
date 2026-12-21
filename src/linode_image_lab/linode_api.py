@@ -148,6 +148,8 @@ class LinodeClientProtocol(Protocol):
 
     def get_instance(self, linode_id: int) -> dict[str, Any]: ...
 
+    def get_instance_network_identity(self, linode_id: int) -> dict[str, Any]: ...
+
     def get_image(self, image_id: str) -> dict[str, Any]: ...
 
     def delete_instance(self, linode_id: int) -> dict[str, Any]: ...
@@ -445,6 +447,11 @@ class LinodeClient:
     def get_instance(self, linode_id: int) -> dict[str, Any]:
         response = self._request("GET", f"/linode/instances/{linode_id}", retry=True, operation="get_instance")
         return self._instance_resource(response)
+
+    def get_instance_network_identity(self, linode_id: int) -> dict[str, Any]:
+        response = self._request("GET", f"/linode/instances/{linode_id}", retry=True,
+                                 operation="get_instance_network_identity")
+        return {key: response.get(key) for key in ("id", "label", "region", "status", "ipv4")}
 
     def get_image(self, image_id: str) -> dict[str, Any]:
         escaped = quote(image_id, safe="")

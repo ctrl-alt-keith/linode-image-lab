@@ -100,6 +100,10 @@ TABLE_FIELDS = {
         "registry_bucket",
         "registry_object_key",
         "registry_region",
+        "recovery_instance_id",
+        "recovery_instance_label",
+        "recovery_instance_region",
+        "recovery_ipv4",
     },
     "service-acl-sync": {
         "service_namespace", "service_name", "service_uid",
@@ -368,7 +372,7 @@ def validate_value(table: str, key: str, value: Any) -> None:
         normalize_firewall_id(value, f"config [{table}].firewall_id")
         return
 
-    if key == "cluster_id":
+    if key in {"cluster_id", "recovery_instance_id"}:
         normalize_firewall_id(value, f"config [{table}].cluster_id")
         return
 
