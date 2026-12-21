@@ -198,8 +198,9 @@ CAK-429 adds one explicit, opt-in recovery host to the recurring exact-set
 writer. Configure all four `[acl-sync]` values in the protected runtime config:
 `recovery_instance_id`, `recovery_instance_label`,
 `recovery_instance_region`, and `recovery_ipv4` (a single public IPv4 `/32`).
-Add `--require-recovery-source` to the scheduled command in the same reviewed
-image/config promotion. The flag and all four values must be present together;
+Add `--require-recovery-source` to the scheduled command after the new image
+and protected config are staged under a verified CronJob suspension. The flag
+and all four values must be present together;
 missing or partial input fails before credential use or any ACL write. Keep the
 original two-WAN command and config unchanged until that promotion.
 
@@ -216,11 +217,16 @@ replacement, update the pinned instance and address through reviewed config,
 after the new source has been verified; never reuse the old pin automatically.
 
 The scheduled writer remains the sole ACL writer. Stage the forwarding role
-and validate its route first. Publish and review the new ACL image, then
-promote that exact digest together with the protected config and required flag
-through the existing GitOps owner. Confirm the active writer and baseline
-from provider readback before promotion. Observe its next scheduled run and
-confirm the enforced three-host policy and revision independently. If
+and validate its route first. Publish and review the new ACL image. The live
+CronJob currently runs every 15 minutes, while its config ExternalSecret can
+take six hours to refresh, so these changes are not atomic. Suspend the
+CronJob through reviewed GitOps, verify suspension and no active Jobs, and
+confirm the baseline through provider readback. Stage the protected config
+and wait for a post-update healthy ESO refresh. Promote the exact image digest
+and required flag while the CronJob remains suspended; verify the live spec
+before a separate reviewed unsuspend. A stale config then fails the new flag
+check before provider use. Observe the first scheduled run and confirm the
+enforced three-host policy and revision independently. If
 verification fails, suspend the schedule and inspect provider policy before
 rollback; restore the prior reviewed image/config only after the recovery
 route's disposition is explicit. Never install a manual timed ACL bridge.
