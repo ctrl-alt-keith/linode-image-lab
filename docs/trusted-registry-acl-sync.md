@@ -192,6 +192,45 @@ The exact set removes every extra IPv4 route, including manual recovery
 routes. Suspend scheduling before manual recovery. Apply
 [scheduled monitoring](#scheduled-monitoring).
 
+### Optional provider-verified recovery source
+
+CAK-429 adds one explicit, opt-in recovery host to the recurring exact-set
+writer. Configure all four `[acl-sync]` values in the protected runtime config:
+`recovery_instance_id`, `recovery_instance_label`,
+`recovery_instance_region`, and `recovery_ipv4` (a single public IPv4 `/32`).
+Add `--require-recovery-source` to the scheduled command after the new image
+and protected config are staged under a verified CronJob suspension. The flag
+and all four values must be present together;
+missing or partial input fails before credential use or any ACL write. Keep the
+original two-WAN command and config unchanged until that promotion.
+
+The writer GETs the exact Linode instance and verifies its ID, label, region,
+running state and sole public IPv4 against the pinned source before planning
+and again before PUT. This requires the existing writer token to have a
+reviewed `view_linode` read grant for that instance. It does not grant the
+relay any provider authority. The proposed ACL consists of the two fresh WAN
+hosts plus this one verified recovery host; an unclassified third route or a
+changed recovery host stops the run. Provider identity is evidence of an
+assigned address, so independently verify the VM's actual outbound source,
+nonshared address, and private forwarding route before approval. On VM
+replacement, update the pinned instance and address through reviewed config,
+after the new source has been verified; never reuse the old pin automatically.
+
+The scheduled writer remains the sole ACL writer. Stage the forwarding role
+and validate its route first. Publish and review the new ACL image. The live
+CronJob currently runs every 15 minutes, while its config ExternalSecret can
+take six hours to refresh, so these changes are not atomic. Suspend the
+CronJob through reviewed GitOps, verify suspension and no active Jobs, and
+confirm the baseline through provider readback. Stage the protected config
+and wait for a post-update healthy ESO refresh. Promote the exact image digest
+and required flag while the CronJob remains suspended; verify the live spec
+before a separate reviewed unsuspend. A stale config then fails the new flag
+check before provider use. Observe the first scheduled run and confirm the
+enforced three-host policy and revision independently. If
+verification fails, suspend the schedule and inspect provider policy before
+rollback; restore the prior reviewed image/config only after the recovery
+route's disposition is explicit. Never install a manual timed ACL bridge.
+
 The recurring command and supervised cutover read fresh Meraki and Linode data,
 validate the current registry version, and block on live IPv6. A matching
 policy sends no PUT. Otherwise reread the live ACL and start at most one PUT

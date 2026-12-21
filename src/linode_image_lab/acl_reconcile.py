@@ -13,7 +13,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
-from ipaddress import ip_network
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +42,35 @@ class ACLReconcileError(ACLSyncError):
 class WanSource:
     device_id: str
     interface: str
+
+
+@dataclass(frozen=True)
+class RecoverySource:
+    instance_id: int
+    label: str
+    region: str
+    ipv4: str
+
+
+def verified_recovery_route(client: ACLClientProtocol, source: RecoverySource) -> str:
+    if (type(source.instance_id) is not int or source.instance_id < 1
+            or not isinstance(source.label, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9._-]{2,63}", source.label)
+            or not isinstance(source.region, str) or not re.fullmatch(r"[a-z0-9-]{2,32}", source.region)):
+        raise ACLReconcileError("invalid_recovery_source")
+    route = host_route(source.ipv4)
+    try:
+        identity = client.get_instance_network_identity(source.instance_id)
+        addresses = identity["ipv4"]
+        if not isinstance(addresses, list) or any(not isinstance(value, str) for value in addresses):
+            raise ValueError
+        public = [value for value in addresses if ip_address(value).is_global]
+        if (identity["id"] != source.instance_id or identity["label"] != source.label
+                or identity["region"] != source.region or identity["status"] != "running"
+                or public != [route.removesuffix("/32")]):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, AttributeError, LinodeApiError):
+        raise ACLReconcileError("recovery_source_unavailable_or_changed") from None
+    return route
 
 
 @dataclass(frozen=True)
@@ -536,6 +565,8 @@ class _ExactWanACLPlan:
     review_proof: str
     excluded_registry_ipv4: int
     excluded_registry_ipv6: int
+    recovery_source: RecoverySource | None
+    recovery_route: str | None
 
 
 def _read_exact_wan_acl_plan(
@@ -547,6 +578,7 @@ def _read_exact_wan_acl_plan(
     selection: RegistryVersionSelection,
     registry_args: dict[str, Any],
     client: ACLClientProtocol,
+    recovery_source: RecoverySource | None = None,
     max_dashboard_age: timedelta = EXACT_WAN_WRITE_WINDOW,
 ) -> _ExactWanACLPlan:
     if (type(cluster_id) is not int or cluster_id < 1 or not isinstance(cluster_label, str)
@@ -606,13 +638,24 @@ def _read_exact_wan_acl_plan(
         if host_route(by_source[source].ipv4) != desired[source.interface]:
             raise ACLReconcileError("source_observation_does_not_match_registry")
 
-    ipv4 = tuple(sorted(desired.values()))
+    recovery_route = verified_recovery_route(client, recovery_source) if recovery_source else None
+    if recovery_route is not None:
+        if recovery_route in desired.values():
+            raise ACLReconcileError("recovery_source_overlaps_wan")
+        existing = baseline["addresses"]["ipv4"]
+        if recovery_route in existing:
+            if len(existing) != 3:
+                raise ACLReconcileError("unclassified_recovery_baseline")
+        elif len(existing) != 2 or set(existing) != set(desired.values()):
+            raise ACLReconcileError("unclassified_recovery_baseline")
+    ipv4 = tuple(sorted((*desired.values(), *((recovery_route,) if recovery_route else ()))))
     proof_input = {
         "cluster_id": cluster_id, "cluster_label": cluster_label,
         "registry": {key: registry_args.get(key) for key in ("endpoint_url", "region", "bucket", "object_key")},
         "registry_version": selection.version_id,
         "sources": {slot: [source.device_id, source.interface] for slot, source in approved_slots.items()},
         "baseline": baseline, "desired_by_interface": desired,
+        "recovery_source": (vars(recovery_source) if recovery_source else None),
     }
     proof = hmac.new(selection.proof_key, b"exact-wan-acl-review\0" + json.dumps(
         proof_input, sort_keys=True, separators=(",", ":"),
@@ -626,6 +669,7 @@ def _read_exact_wan_acl_plan(
         review_proof=proof,
         excluded_registry_ipv4=sum(entry["address_family"] == "ipv4" for entry in current["entries"]) - len(selected),
         excluded_registry_ipv6=sum(entry["address_family"] == "ipv6" for entry in current["entries"]),
+        recovery_source=recovery_source, recovery_route=recovery_route,
     )
 
 
@@ -677,11 +721,13 @@ def preview_exact_wan_acl(
     selection: RegistryVersionSelection,
     registry_args: dict[str, Any],
     client: ACLClientProtocol,
+    recovery_source: RecoverySource | None = None,
 ) -> dict[str, Any]:
     """Preview full replacement with the two approved WAN IPv4 hosts."""
     return _exact_wan_summary(_read_exact_wan_acl_plan(
         approved_slots=approved_slots, read_dashboard=read_dashboard, cluster_id=cluster_id,
         cluster_label=cluster_label, selection=selection, registry_args=registry_args, client=client,
+        recovery_source=recovery_source,
     ))
 
 
@@ -697,6 +743,7 @@ def apply_reviewed_exact_wan_acl(
     client: ACLClientProtocol,
     reviewed_proof: str,
     writer_session: AbstractContextManager[None],
+    recovery_source: RecoverySource | None = None,
 ) -> dict[str, Any]:
     """Apply a reviewed cutover inside the caller's exclusive writer session."""
     if not isinstance(reviewed_proof, str) or not re.fullmatch(r"[0-9a-f]{64}", reviewed_proof):
@@ -705,6 +752,7 @@ def apply_reviewed_exact_wan_acl(
         approved_slots=approved_slots, read_dashboard=read_dashboard, max_dashboard_age=max_dashboard_age,
         cluster_id=cluster_id, cluster_label=cluster_label, selection=selection, registry_args=registry_args,
         client=client, reviewed_proof=reviewed_proof, writer_session=writer_session,
+        recovery_source=recovery_source,
     )
 
 
@@ -720,6 +768,7 @@ def _apply_exact_wan_acl(
     client: ACLClientProtocol,
     reviewed_proof: str | None,
     writer_session: AbstractContextManager[None],
+    recovery_source: RecoverySource | None = None,
 ) -> dict[str, Any]:
     if max_dashboard_age <= timedelta(0):
         raise ACLReconcileError("invalid_dashboard_age")
@@ -727,7 +776,7 @@ def _apply_exact_wan_acl(
         plan = _read_exact_wan_acl_plan(
             approved_slots=approved_slots, read_dashboard=read_dashboard, cluster_id=cluster_id,
             cluster_label=cluster_label, selection=selection, registry_args=registry_args, client=client,
-            max_dashboard_age=max_dashboard_age,
+            max_dashboard_age=max_dashboard_age, recovery_source=recovery_source,
         )
         summary = _exact_wan_summary(plan)
         del summary["review_proof"]
@@ -739,6 +788,8 @@ def _apply_exact_wan_acl(
             raise ACLReconcileError("live_ipv6_requires_disposition")
         if reviewed_proof is not None and not hmac.compare_digest(reviewed_proof, plan.review_proof):
             raise ACLReconcileError("exact_wan_review_changed")
+        if plan.recovery_source is not None and verified_recovery_route(client, plan.recovery_source) != plan.recovery_route:
+            raise ACLReconcileError("recovery_source_unavailable_or_changed")
 
         try:
             if read_acl(client, cluster_id) != plan.baseline:
@@ -796,12 +847,14 @@ def run_supervised_exact_wan_cutover(
     registry_args: dict[str, Any],
     client: ACLClientProtocol,
     reviewed_proof: str,
+    recovery_source: RecoverySource | None = None,
 ) -> dict[str, Any]:
     """Perform the reviewed first cutover while scheduled writes are off."""
     return apply_reviewed_exact_wan_acl(
         approved_slots=approved_slots, read_dashboard=read_dashboard, max_dashboard_age=EXACT_WAN_WRITE_WINDOW,
         cluster_id=cluster_id, cluster_label=cluster_label, selection=selection, registry_args=registry_args,
         client=client, reviewed_proof=reviewed_proof, writer_session=nullcontext(),
+        recovery_source=recovery_source,
     )
 
 
@@ -814,10 +867,11 @@ def reconcile_exact_wan_acl(
     selection: RegistryVersionSelection,
     registry_args: dict[str, Any],
     client: ACLClientProtocol,
+    recovery_source: RecoverySource | None = None,
 ) -> dict[str, Any]:
     """Recompute one run from a fresh registry selection under a non-overlapping scheduler."""
     return _apply_exact_wan_acl(
         approved_slots=approved_slots, read_dashboard=read_dashboard, max_dashboard_age=EXACT_WAN_WRITE_WINDOW,
         cluster_id=cluster_id, cluster_label=cluster_label, selection=selection, registry_args=registry_args,
-        client=client, reviewed_proof=None, writer_session=nullcontext(),
+        client=client, reviewed_proof=None, writer_session=nullcontext(), recovery_source=recovery_source,
     )

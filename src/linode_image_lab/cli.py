@@ -405,6 +405,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_config_arg(acl_wans, dest="command_config")
     acl_wans.add_argument(ACL_WAN_EXECUTE_FLAG, action="store_true", required=True,
                           help="Attest that supervised cutover was verified and run one recurring ACL attempt.")
+    acl_wans.add_argument("--require-recovery-source", action="store_true",
+                          help="Require one provider-verified recovery VM IPv4 host from protected config.")
 
     service_sync = subparsers.add_parser(
         "service-acl-sync", help="Refresh one CCM-owned Service firewall ACL annotation.",
@@ -991,7 +993,9 @@ def main(argv: list[str] | None = None) -> int:
                 settings_path = config_path(args)
             except ValueError:
                 raise ACLReconcileError("conflicting_wan_acl_config_options") from None
-            result = reconcile_configured_wans(settings_path)
+            result = reconcile_configured_wans(
+                settings_path, require_recovery_source=args.require_recovery_source,
+            )
         except ACLReconcileError as exc:
             result = {
                 "outcome_version": 1, "operation": "reconcile_exact_wan_acl", "execution_mode": "execute",
