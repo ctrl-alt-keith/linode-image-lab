@@ -549,10 +549,12 @@ config, identity checks, output safety, and execution examples.
   expired tagged temporary Linodes and lab-owned custom images only with
   `--execute`.
 - Normal stdout is redacted for public-safe review.
-- `--manifest-file PATH` writes an atomic copy of the same redacted manifest
+- `--manifest-file PATH` writes an atomic copy of the selected redacted JSON
   emitted on stdout for `capture`, `deploy`, `capture-deploy`,
-  `capture-replicate-deploy`, `replicate`, `cleanup`, and `firewall-sync`;
-  `--manifest-file -` keeps stdout-only behavior.
+  `capture-replicate-deploy`, `replicate`, `cleanup`, `firewall-sync`, and
+  unguarded `acl-sync` operations. With `--output-format summary`, the file
+  contains the summary. Guarded `acl-sync` reconciliation and rollback require
+  stdout-only output. Use `--manifest-file -` for stdout only.
 
 ## What This Does
 
