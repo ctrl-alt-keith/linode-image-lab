@@ -551,7 +551,8 @@ config, identity checks, output safety, and execution examples.
 - Normal stdout is redacted for public-safe review.
 - `--manifest-file PATH` writes an atomic copy of the same redacted manifest
   emitted on stdout for `capture`, `deploy`, `capture-deploy`,
-  `capture-replicate-deploy`, `replicate`, `cleanup`, and `firewall-sync`;
+  `capture-replicate-deploy`, `replicate`, `cleanup`, `firewall-sync`, and
+  `acl-sync`;
   `--manifest-file -` keeps stdout-only behavior.
 
 ## What This Does
