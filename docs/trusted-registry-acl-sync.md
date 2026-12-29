@@ -113,6 +113,18 @@ emits an ACCEPT rule even for an empty allow list. Qualify a user-managed
 firewall with default DROP and no inbound rules on a disposable NodeBalancer
 before considering the last-route transition.
 
+`reconcile_ssh_firewall` binds the tick to one directly managed firewall. Pin
+the ID and label independently of the private journal, provide a bounded client
+and registry read, and serialize with every writer before using the adapter.
+Initialize this adapter's checkpoint baseline with `ssh_firewall_baseline`
+using the independently verified ID and complete rules API response.
+It checks the complete rule set again before submission and verifies API
+readback afterward. Qualify actual enforcement and alert on a held expiry
+intent before using this adapter. The provider PUT replaces the full rule set
+and has no CAS.
+This adapter is for directly managed firewalls; use the separate Terraform
+saved-plan authority for the Browser VM.
+
 ## Guarded IPv4 reconciliation
 
 Use summary output for this guarded operation.
