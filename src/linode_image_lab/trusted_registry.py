@@ -321,7 +321,10 @@ def _parse_datetime(value: str, label: str) -> dt.datetime:
         raise RegistryValidationError(f"trusted registry {label} must be an RFC3339 timestamp") from exc
     if parsed.tzinfo is None:
         raise RegistryValidationError(f"trusted registry {label} must include a timezone")
-    return parsed.astimezone(dt.timezone.utc)
+    try:
+        return parsed.astimezone(dt.timezone.utc)
+    except OverflowError as exc:
+        raise RegistryValidationError(f"trusted registry {label} is outside the supported timestamp range") from exc
 
 
 def _canonical_cidr(value: str) -> str:

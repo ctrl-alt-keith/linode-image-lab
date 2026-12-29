@@ -302,8 +302,7 @@ class ServiceACLSyncTests(unittest.TestCase):
                 sync(client)
             self.assertEqual(client.patches, [])
 
-    def test_discovery_expiring_between_plan_and_patch_preserves_acl(self) -> None:
-        client = FakeServiceClient()
+    def test_discovery_expiry_at_either_read_preserves_acl(self) -> None:
         now = dt.datetime.now(dt.timezone.utc)
         fresh, expired = registry(), registry()
         for payload, expiry in ((fresh, now + dt.timedelta(minutes=1)), (expired, now)):
@@ -312,12 +311,13 @@ class ServiceACLSyncTests(unittest.TestCase):
                 observed_at=(now - dt.timedelta(minutes=1)).isoformat(),
                 expires_at=expiry.isoformat(),
             )
-        with patch(
-            "linode_image_lab.service_acl_sync.fetch_registry_from_object_storage",
-            side_effect=[fresh, expired],
-        ), self.assertRaises(ServiceACLSyncError):
-            sync(client)
-        self.assertEqual(client.patches, [])
+        for payloads in ([expired], [fresh, expired]):
+            client = FakeServiceClient()
+            with self.subTest(reads=len(payloads)), patch(
+                "linode_image_lab.service_acl_sync.fetch_registry_from_object_storage", side_effect=payloads
+            ), self.assertRaises(ServiceACLSyncError):
+                sync(client, execute=len(payloads) == 2)
+            self.assertEqual(client.patches, [])
 
     def test_identity_shape_and_annotation_guards_preserve_existing_acl(self) -> None:
         mutations = (

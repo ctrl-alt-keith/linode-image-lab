@@ -805,24 +805,27 @@ class RoutineOutcomeTests(unittest.TestCase):
         self.assertEqual(error, "firewall-sync failed\n")
         self.assertEqual(client.updates, [])
 
-    def test_execute_rechecks_discovery_expiry_after_reading_firewall(self) -> None:
+    def test_discovery_expiry_blocks_preview_and_execute(self) -> None:
         payload = json.loads(PRODUCER_REGISTRY_FIXTURE.read_text(encoding="utf-8"))
         expires_at = dt.datetime(2026, 5, 17, 0, 45, tzinfo=dt.timezone.utc)
         for entry in payload["entries"]:
             if entry["kind"] == "discovered":
                 entry["expires_at"] = expires_at.isoformat()
-        readings = iter([expires_at - dt.timedelta(seconds=1), expires_at])
-        client = FakeFirewallClient(firewall_rules())
+        fresh_at = expires_at - dt.timedelta(seconds=1)
+        for execute, times in ((False, [expires_at]), (True, [fresh_at, expires_at])):
+            readings = iter(times)
+            client = FakeFirewallClient(firewall_rules())
 
-        def validate_with_fixture_clock(registry_payload: dict[str, object], **options):
-            return validate_registry(registry_payload, now=next(readings), **options)
+            def validate_with_fixture_clock(registry_payload: dict[str, object], **options):
+                return validate_registry(registry_payload, now=next(readings), **options)
 
-        with patch("linode_image_lab.firewall_sync.validate_registry", side_effect=validate_with_fixture_clock):
-            code, outcome, _ = self.run_summary(client, payload, execute=True)
-
-        self.assertNotEqual(code, 0)
-        self.assertEqual(outcome["status"], "failed")
-        self.assertEqual(client.update_attempts, 0)
+            with self.subTest(execute=execute), patch(
+                "linode_image_lab.firewall_sync.validate_registry", side_effect=validate_with_fixture_clock
+            ):
+                code, outcome, _ = self.run_summary(client, payload, execute=execute)
+            self.assertNotEqual(code, 0)
+            self.assertEqual(outcome["status"], "failed")
+            self.assertEqual(client.update_attempts, 0)
 
     def test_execute_rejects_invalid_registry_window_without_update(self) -> None:
         client = FakeFirewallClient(firewall_rules())

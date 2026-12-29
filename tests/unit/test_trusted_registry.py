@@ -322,10 +322,11 @@ class TrustedRegistryTests(unittest.TestCase):
         self.assertEqual(registry.ipv4_cidrs, ("198.51.100.0/24", "203.0.113.10/32"))
         self.assertEqual(registry.ipv6_cidrs, ("2001:db8::10/128", "2001:db8:100::/64"))
 
-    def test_all_route_consumers_reject_discovery_outside_its_own_validity_window(self) -> None:
+    def test_rejects_invalid_discovery_windows_when_required(self) -> None:
         now = dt.datetime(2026, 5, 17, 0, 30, tzinfo=dt.timezone.utc)
         cases = (
             ("observed_at", None),
+            ("observed_at", "0001-01-01T00:00:00+14:00"),
             ("observed_at", "2026-05-17T00:31:00Z"),
             ("expires_at", None),
             ("expires_at", "2026-05-17T00:30:00"),
