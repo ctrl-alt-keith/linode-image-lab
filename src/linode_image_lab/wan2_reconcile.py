@@ -4,6 +4,7 @@ from collections.abc import Callable
 from copy import deepcopy
 from datetime import datetime
 import fcntl
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,13 @@ Document = dict[str, Any]
 
 class WriteNotSubmitted(Exception):
     """The adapter can prove that no write was sent and no async work began."""
+
+
+def optional_registry(read_registry: Callable[[], Document | None]) -> Document | None:
+    try:
+        return read_registry()
+    except (OSError, ValueError, RecursionError, HTTPException):
+        return None
 
 
 def _save(path: Path, record: Document) -> None:
@@ -49,7 +57,8 @@ def reconcile_wan2(path: Path, *, read_policy: Callable[[], Document],
                    read_registry: Callable[[], Document | None],
                    apply_policy: Callable[[Document, Document, datetime | None], None],
                    matches_enforced: Callable[[Document, Document], bool],
-                   now: Callable[[], datetime]) -> str:
+                   now: Callable[[], datetime],
+                   stage_policy: Callable[[Document], Document] | None = None) -> str:
     """Run one serialized tick. The caller supplies guarded provider adapters.
 
     The private journal must already be initialized on qualified persistent storage.
@@ -60,6 +69,8 @@ def reconcile_wan2(path: Path, *, read_policy: Callable[[], Document],
     write is never sent again here. matches_enforced must prove the intended
     complete policy and required provider revision on independent readback.
     read_registry returns None for missing or unavailable source data.
+    stage_policy can assign provider-specific evidence (such as a new ACL
+    revision) before the write intent is persisted.
     """
     with open(path.with_suffix(path.suffix + ".lock"), "a", opener=lambda p, f: os.open(p, f, 0o600)) as lock:
         try:
@@ -83,6 +94,8 @@ def reconcile_wan2(path: Path, *, read_policy: Callable[[], Document],
             if any(checkpoint[k] != v for k, v in plan["next_ownership_after_verified_enforcement"].items()):
                 _advance(path, checkpoint, plan, current)
             return "settled"
+        if stage_policy is not None:
+            plan["desired_preview"] = stage_policy(plan["desired_preview"])
         _save(path, {"checkpoint": checkpoint, "pending": plan})
         try:
             owner = plan["next_ownership_after_verified_enforcement"]["owned"]
