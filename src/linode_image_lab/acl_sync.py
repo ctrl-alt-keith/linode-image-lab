@@ -352,7 +352,7 @@ def acl_sync_plan(
             endpoint_url=registry_endpoint_url, bucket=registry_bucket,
             object_key=registry_object_key, region=registry_region, environ=environ,
             **({"exact_version_id": registry_selection.version_id} if registry_selection is not None else {}),
-        ))
+        ), require_fresh_discovery=True)
         expected_cluster(sync_client, cluster_id, cluster_label)
         original_acl = normalize_acl(sync_client.get_lke_control_plane_acl(cluster_id))
     except (TrustedRegistryError, LinodePreflightError, ValueError) as exc:
@@ -388,15 +388,17 @@ def acl_sync_plan(
 
     try:
         # Re-fetch both independently owned inputs immediately before the write.
-        refreshed_registry = validate_registry(fetch_registry_from_object_storage(
+        refreshed_payload = fetch_registry_from_object_storage(
             endpoint_url=registry_endpoint_url, bucket=registry_bucket,
             object_key=registry_object_key, region=registry_region, environ=environ,
-        ))
+        )
+        refreshed_registry = validate_registry(refreshed_payload, require_fresh_discovery=True)
         if refreshed_registry != registry:
             raise ACLSyncError("trusted registry changed after planning; rerun acl-sync")
         expected_cluster(sync_client, cluster_id, cluster_label)
         if normalize_acl(sync_client.get_lke_control_plane_acl(cluster_id)) != original_acl:
             raise ACLSyncError("LKE control-plane ACL changed after planning; rerun acl-sync")
+        validate_registry(refreshed_payload, require_fresh_discovery=True)
     except ACLSyncError as exc:
         raise ACLSyncError(str(exc), plan) from exc
     except (TrustedRegistryError, LinodePreflightError, ValueError) as exc:

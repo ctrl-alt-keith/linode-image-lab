@@ -16,7 +16,7 @@ from linode_image_lab.acl_sync import (
 from linode_image_lab.cli import main
 from linode_image_lab.linode_api import LinodeApiError, LinodeClient
 from linode_image_lab.registry_version_selection import version_proof
-from linode_image_lab.trusted_registry import ACCESS_KEY_ENV, SECRET_KEY_ENV
+from linode_image_lab.trusted_registry import ACCESS_KEY_ENV, SECRET_KEY_ENV, validate_registry
 
 
 def registry_payload(*, cidrs: tuple[str, ...] = ("198.51.100.0/24",)) -> dict:
@@ -332,6 +332,28 @@ class ACLSyncTests(unittest.TestCase):
         with patch("linode_image_lab.acl_sync.fetch_registry_from_object_storage", return_value=stale), self.assertRaises(ACLSyncError):
             run_sync(client, execute=True)
         self.assertEqual(client.writes, [])
+
+    def test_discovery_expiry_blocks_preview_and_both_pre_write_checks(self) -> None:
+        expiry = dt.datetime.now(dt.timezone.utc)
+        fresh = expiry - dt.timedelta(seconds=1)
+        payload = registry_payload(cidrs=("198.51.100.2/32",))
+        payload["entries"][0].update(
+            kind="discovered", observed_at=fresh.isoformat(), expires_at=expiry.isoformat(),
+        )
+        for times in ([expiry], [fresh, expiry], [fresh, fresh, expiry]):
+            client = FakeACLClient()
+            clock = iter(times)
+
+            def validate_with_fixture_clock(value, **options):
+                return validate_registry(value, now=next(clock), **options)
+
+            with self.subTest(checks=len(times)), patch(
+                "linode_image_lab.acl_sync.fetch_registry_from_object_storage", return_value=payload,
+            ), patch(
+                "linode_image_lab.acl_sync.validate_registry", side_effect=validate_with_fixture_clock,
+            ), self.assertRaises(ACLSyncError):
+                run_sync(client, execute=len(times) > 1)
+            self.assertEqual(client.writes, [])
 
     def test_changed_registry_before_write_fails_closed(self) -> None:
         client = FakeACLClient()

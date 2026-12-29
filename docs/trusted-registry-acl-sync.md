@@ -20,8 +20,9 @@ entries, dropping any extra manual or recovery routes. Use the
 [preservation preview](#previewing-route-preservation) to assess retained access.
 For an approved plain write, use `--execute`. Add `--allow-enable` only for
 approved first enablement. The command rechecks cluster, registry and ACL before
-PUT and stops on drift or invalid, stale, empty, or universal-allow input. It
-reports HTTP 400, 401, 403 and 404 as `rejected`. Treat `submitted` as awaiting
+PUT and stops on drift or invalid, stale, empty, or universal-allow input. Each
+discovered entry must satisfy `observed_at <= now < expires_at`.
+The command reports HTTP 400, 401, 403 and 404 as `rejected`. Treat `submitted` as awaiting
 readback. If the outcome is uncertain, inspect the ACL and confirm the previous
 request settled before writing again.
 

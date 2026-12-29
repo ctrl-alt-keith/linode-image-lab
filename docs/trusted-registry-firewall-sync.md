@@ -145,6 +145,7 @@ Validation requires:
 - supported `schema_version`
 - parseable `registry.generated_at` before `registry.valid_until`
 - non-stale `registry.valid_until`
+- current discovery windows (`observed_at <= now < expires_at` for each discovered entry)
 - active entries only
 - canonical IPv4 and IPv6 CIDRs
 - matching `address_family`

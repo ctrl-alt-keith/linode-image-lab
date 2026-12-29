@@ -5,6 +5,7 @@ import json
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from copy import deepcopy
 from http.client import BadStatusLine, IncompleteRead
 from io import StringIO
 from pathlib import Path
@@ -300,6 +301,24 @@ class ServiceACLSyncTests(unittest.TestCase):
                 "linode_image_lab.service_acl_sync.fetch_registry_from_object_storage", side_effect=payloads
             ), self.assertRaises(ServiceACLSyncError):
                 sync(client)
+            self.assertEqual(client.patches, [])
+
+    def test_discovery_expiry_at_either_read_preserves_acl(self) -> None:
+        now = dt.datetime.now(dt.timezone.utc)
+        fresh = registry(cidr="198.51.100.2/32")
+        fresh["entries"][0].update(
+            kind="discovered",
+            observed_at=(now - dt.timedelta(minutes=1)).isoformat(),
+            expires_at=(now + dt.timedelta(minutes=1)).isoformat(),
+        )
+        expired = deepcopy(fresh)
+        expired["entries"][0]["expires_at"] = now.isoformat()
+        for payloads in ([expired], [fresh, expired]):
+            client = FakeServiceClient()
+            with self.subTest(reads=len(payloads)), patch(
+                "linode_image_lab.service_acl_sync.fetch_registry_from_object_storage", side_effect=payloads
+            ), self.assertRaisesRegex(ServiceACLSyncError, "trusted registry is unavailable or invalid"):
+                sync(client, execute=len(payloads) == 2)
             self.assertEqual(client.patches, [])
 
     def test_identity_shape_and_annotation_guards_preserve_existing_acl(self) -> None:

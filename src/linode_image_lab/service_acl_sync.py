@@ -185,7 +185,7 @@ def service_acl_sync(
         registry = validate_registry(fetch_registry_from_object_storage(
             endpoint_url=registry_endpoint_url, bucket=registry_bucket,
             object_key=registry_object_key, region=registry_region, environ=environ,
-        ))
+        ), require_fresh_discovery=True)
     except TrustedRegistryError as exc:
         raise ServiceACLSyncError("trusted registry is unavailable or invalid") from exc
     if registry.cidr_count == 0:
@@ -205,7 +205,7 @@ def service_acl_sync(
         refreshed = validate_registry(fetch_registry_from_object_storage(
             endpoint_url=registry_endpoint_url, bucket=registry_bucket,
             object_key=registry_object_key, region=registry_region, environ=environ,
-        ))
+        ), require_fresh_discovery=True)
         if refreshed != registry:
             raise ServiceACLSyncError("trusted registry changed before patch")
         desired = json.dumps({"allowList": {"ipv4": list(registry.ipv4_cidrs),
