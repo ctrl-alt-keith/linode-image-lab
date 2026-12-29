@@ -55,6 +55,38 @@ Verify `version_proof` against the independently selected fresh version of the
 exact configured key. A missing or mismatched version header stops the preview
 without fallback. Currentness requires a separate check.
 
+## WAN2 owned-route preview
+
+For a local no-write comparison, run `python -m linode_image_lab.wan2_preview
+--checkpoint <private-checkpoint> --current <fresh-private-readback>
+--registry <qualified-private-registry> --output <new-private-plan>`. Omit
+`--registry` to exercise observation loss. Supply an independently verified
+full target snapshot in the checkpoint's `baseline`, the `registry_name`, the
+`owned` route and its original `observed_at` and `expires_at` (or `null`), and
+`last_observed_at` as the durable replay watermark (or `null`). Retain the
+watermark after withdrawal. A plan proposes next ownership only for persistence
+after independently verified enforcement.
+
+Set checkpoint `target.kind` to `firewall`, `service`, or `lke`. A firewall
+target pins `firewall_id`, `rule_label`, and `rule_description`. Check that the
+label is exact before previewing: a fresh candidate can stage the pinned TCP 22
+rule when the label is absent and no route is owned. Add the verified firewall
+`id` to its private full rules readback.
+The service target binds `namespace`, `name`, and `uid` to the full Service.
+The LKE target binds `cluster_id` and the exact independent `recovery_ipv4` host
+route to the full ACL response with independently verified `cluster_id`.
+
+An eligible registry has exactly one WAN2 entry, UTC `Z` timestamps and a
+registry deadline at or before entry expiry. Missing or ineligible input lets
+the owned slot expire without replacing it. Keep temporary owner exceptions
+outside this ownership checkpoint
+until separately classified and approved for retirement. A firewall with the
+last owned source drops the exact allow rule under default DROP. Stop if an
+ingress ACL would become empty or LKE lacks its retained recovery host. A
+blocked preview leaves live access unchanged and needs operator reconciliation
+if an owned route has expired. Qualify provider enforcement, locking, and
+deadlines before connecting any writer.
+
 ## Guarded IPv4 reconciliation
 
 Use summary output for this guarded operation.
