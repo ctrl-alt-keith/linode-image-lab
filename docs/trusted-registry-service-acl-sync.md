@@ -22,7 +22,7 @@ Before a patch, the command requires a fresh validated registry with at least on
 ]
 ```
 
-The command re-fetches the registry just before patch and re-reads the exact UID and annotation afterward. Stale or invalid registry input, changed Service identity, denied access, conflicts, malformed responses, and uncertain writes fail without a permissive fallback. A successful result reports `annotation_verified` and `enforcement_verified: false`: readback confirms the Kubernetes value, not CCM convergence. A failure after a patch attempt reports an uncertain outcome and requires Service inspection before retry. Routine output and errors omit CIDRs, credentials, request bodies, and Service identifiers.
+The command re-fetches the registry just before patch and re-reads the exact UID and annotation afterward. Each discovered entry must satisfy `observed_at <= now < expires_at` at both reads. Stale or invalid registry input, changed Service identity, denied access, conflicts, malformed responses, and uncertain writes fail without a permissive fallback. A successful result reports `annotation_verified` and `enforcement_verified: false`: readback confirms the Kubernetes value, not CCM convergence. A failure after a patch attempt reports an uncertain outcome and requires Service inspection before retry. Routine output and errors omit CIDRs, credentials, request bodies, and Service identifiers.
 
 The current `Dockerfile` includes the source package. The image workflow
 checks out its pinned source commit, runs `make check`, builds Linux amd64,

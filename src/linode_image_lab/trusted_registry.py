@@ -132,7 +132,9 @@ def _registry_get_request(
     return Request(request_url, method="GET", headers=headers)
 
 
-def validate_registry(payload: dict[str, Any], *, now: dt.datetime | None = None) -> TrustedRegistry:
+def validate_registry(
+    payload: dict[str, Any], *, now: dt.datetime | None = None, require_fresh_discovery: bool = False,
+) -> TrustedRegistry:
     """Validate and normalize a Trusted Network Registry v1 payload."""
 
     current_time = now or dt.datetime.now(dt.timezone.utc)
@@ -166,6 +168,16 @@ def validate_registry(payload: dict[str, Any], *, now: dt.datetime | None = None
             raise RegistryValidationError(f"trusted registry entries[{index}] must be an object")
         if entry.get("status") != "active":
             raise RegistryValidationError("trusted registry contains inactive entries")
+        if require_fresh_discovery and entry.get("kind") == "discovered":
+            label = f"entries[{index}]"
+            observed_at = _parse_datetime(
+                _required_string(entry, "observed_at", f"{label}.observed_at"), f"{label}.observed_at"
+            )
+            expires_at = _parse_datetime(
+                _required_string(entry, "expires_at", f"{label}.expires_at"), f"{label}.expires_at"
+            )
+            if observed_at > current_time or expires_at <= current_time:
+                raise RegistryValidationError("trusted registry discovery observation is not current")
         address_family = entry.get("address_family")
         if address_family not in {"ipv4", "ipv6"}:
             raise RegistryValidationError("trusted registry entry address_family is not supported")

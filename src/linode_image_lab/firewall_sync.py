@@ -101,7 +101,7 @@ def firewall_sync_plan(
             environ=environ,
             **({"exact_version_id": exact_version_id} if exact_version_id is not None else {}),
         )
-        registry = validate_registry(payload)
+        registry = validate_registry(payload, require_fresh_discovery=True)
         if options.expected_firewall_label is not None:
             verify_firewall_identity(sync_client, options)
         current_rules = sync_client.get_firewall_rules(options.firewall_id)
@@ -138,6 +138,7 @@ def firewall_sync_plan(
                 "firewall rules changed after planning; rerun firewall-sync before executing",
                 plan,
             )
+        validate_registry(payload, require_fresh_discovery=True)
     except FirewallSyncError as exc:
         if exc.manifest is not None:
             raise
