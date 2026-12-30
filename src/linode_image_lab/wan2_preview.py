@@ -18,6 +18,8 @@ from .firewall_sync import MAX_FIREWALL_RULE_ADDRESSES, normalize_firewall_rules
 from .service_acl_sync import ACL_ANNOTATION, _acl_sources, _service_state
 from .trusted_registry import TrustedRegistryError, validate_registry
 
+MAX_DOCUMENT_BYTES = 1024 * 1024
+
 
 class PreviewError(ValueError):
     """The inputs cannot prove an exact, safe WAN2 preview."""
@@ -64,8 +66,8 @@ def unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 def read_document(path: Path) -> dict[str, Any]:
     with path.open("rb") as stream:
-        data = stream.read(1024 * 1024 + 1)
-    if len(data) > 1024 * 1024:
+        data = stream.read(MAX_DOCUMENT_BYTES + 1)
+    if len(data) > MAX_DOCUMENT_BYTES:
         raise PreviewError("preview input exceeds its size limit")
     result = json.loads(data, object_pairs_hook=unique_fields)
     if not isinstance(result, dict):

@@ -87,6 +87,32 @@ blocked preview leaves live access unchanged and needs operator reconciliation
 if an owned route has expired. Qualify provider enforcement, locking, and
 deadlines before connecting any writer.
 
+For staged integration, `reconcile_wan2` executes one tick against an initialized
+private persistent journal with `checkpoint` and `pending` fields. Start with a
+verified checkpoint and `pending: null`. It writes and syncs an intent before
+the caller's guarded write. On restart it advances ownership only on exact
+enforced readback of that intent. A different readback leaves the intent held
+for operator reconciliation. A tick may replan after an adapter proves that no
+write was submitted. The caller supplies target adapters, including full-policy
+and revision matching, a guarded single write that rechecks the deadline at
+submission, and a bounded registry read that returns no candidate on a missing
+or unavailable object. A matching readback after expiry requires prompt cleanup.
+Qualify the
+shared filesystem lock across worker instances before using this journal from
+multiple Pods.
+
+The existing 15-minute writer schedules are too slow for a five-minute source.
+Stage a one-minute tick independent of object delivery, with bounded reads and
+write/readback duration. Qualify missed ticks, restart and delayed enforcement
+in the isolated canary. A periodic tick cannot guarantee exact-deadline removal
+during provider outage; observe the maximum expiry-to-enforcement delay before
+allowing dynamic access. An empty ingress ACL still needs a documented
+fail-closed provider configuration and an isolated deny canary. The upstream
+[CCM firewall builder](https://github.com/linode/linode-cloud-controller-manager/blob/8ee4ad2d9240318c391f8b22fdc545909e091566/cloud/linode/services/firewalls.go#L304)
+emits an ACCEPT rule even for an empty allow list. Qualify a user-managed
+firewall with default DROP and no inbound rules on a disposable NodeBalancer
+before considering the last-route transition.
+
 ## Guarded IPv4 reconciliation
 
 Use summary output for this guarded operation.
