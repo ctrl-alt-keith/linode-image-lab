@@ -239,10 +239,12 @@ def preservation_payload(
         or len(set(managed)) != len(managed) or len(managed) > limit
     ):
         raise ACLPreviewError("invalid_managed_routes")
-    if not registry.ipv4_cidrs or any(ip_network(route).prefixlen != 32 for route in registry.ipv4_cidrs):
+    if any(ip_network(route).prefixlen != 32 for route in registry.ipv4_cidrs):
         raise ACLPreviewError("registry_requires_ipv4_hosts")
 
     retained = set(addresses["ipv4"]) - set(managed)
+    if not registry.ipv4_cidrs and not retained:
+        raise ACLPreviewError("withdrawal_requires_retained_ipv4")
     retained_networks = [ip_network(route) for route in retained]
     next_managed = set()
     for route in registry.ipv4_cidrs:
@@ -261,9 +263,9 @@ def build_acl_sync_manifest(
     *, cluster_id: int, registry: TrustedRegistry, current_acl: dict[str, Any],
     intended: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    if registry.cidr_count == 0:
-        raise ACLSyncError("trusted registry contains no active CIDRs")
     if intended is None:
+        if registry.cidr_count == 0:
+            raise ACLSyncError("trusted registry contains no active CIDRs")
         intended = {
             "enabled": True,
             "addresses": {

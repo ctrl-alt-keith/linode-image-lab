@@ -138,9 +138,32 @@ class ACLPreservationPreviewTests(unittest.TestCase):
         self.assertEqual(plan["diff"]["removals"], {"ipv4": [], "ipv6": []})
         self.assertIn(self.previous, plan["provider_payload"]["addresses"]["ipv4"])
 
+    def test_empty_registry_preview_withdraws_only_owned_ipv4(self) -> None:
+        plan = self.preview()
+        self.assertEqual(plan["diff"]["additions"], {"ipv4": [], "ipv6": []})
+        self.assertEqual(plan["diff"]["removals"], {"ipv4": [self.previous], "ipv6": []})
+        self.assertEqual(plan["provider_payload"], {
+            "enabled": True,
+            "addresses": {"ipv4": self.retained, "ipv6": ["2001:db8::1/128"]},
+        })
+        self.assertEqual(self.client.writes, [])
+
+    def test_empty_registry_requires_retained_ipv4_in_preservation_preview(self) -> None:
+        self.baseline["acl"]["addresses"]["ipv4"] = [self.previous]
+        self.client.acl = {"acl": self.baseline["acl"]}
+        with self.assertRaisesRegex(ACLPreviewError, "withdrawal_requires_retained_ipv4"):
+            self.preview()
+        self.assertEqual(self.client.writes, [])
+
+    def test_empty_registry_still_blocks_normal_sync(self) -> None:
+        with patch("linode_image_lab.acl_sync.fetch_registry_from_object_storage",
+                   return_value=registry_payload(cidrs=())):
+            with self.assertRaisesRegex(ACLSyncError, "trusted registry contains no active CIDRs"):
+                run_sync(self.client, execute=True)
+        self.assertEqual(self.client.writes, [])
+
     def test_refuses_ambiguous_ownership_and_bad_registry(self) -> None:
         for cidrs, reason in (
-            ((), "registry_requires_ipv4_hosts"),
             (("198.51.100.0/24",), "registry_requires_ipv4_hosts"),
             (("198.51.100.2/32", "198.51.100.3/32"), "managed_route_limit_exceeded"),
             (("0.0.0.0/0",), "registry_invalid_or_unavailable"),

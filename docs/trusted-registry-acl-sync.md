@@ -46,7 +46,9 @@ baseline. Registry membership alone conveys no ownership.
 
 The baseline must match the effective provider policy and revision. The preview
 keeps all IPv6 and unmanaged IPv4 and proposes fresh registry IPv4 hosts outside
-retained coverage, subject to the cap. Use this mode without execute or first
+retained coverage, subject to the cap. A valid, current registry with no IPv4
+hosts previews withdrawal of only the listed managed routes and requires at
+least one retained IPv4 route. Use this mode without execute or first
 enablement. For qualification add `--registry-version-file` with the
 [protected selection format](trusted-registry-firewall-sync.md#dry-run-workflow).
 Verify `version_proof` against the independently selected fresh version of the
