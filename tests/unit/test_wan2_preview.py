@@ -77,6 +77,32 @@ class WAN2PreviewTests(unittest.TestCase):
         consumed = {**baseline, "last_observed_at": timestamp(START)}
         self.assertEqual(plan_wan2(consumed, current, latest, now=START)["desired_preview"], current)
 
+    def test_wan2_observation_age_and_access_deadline_are_separate(self):
+        current = firewall([RECOVERY, TEMPORARY], [V6])
+        baseline = checkpoint(self.firewall, current, owned=False)
+        fresh = registry(START)
+        deadline = timestamp(START + timedelta(minutes=20))
+        fresh["registry"]["valid_until"] = deadline
+        fresh["entries"][0]["expires_at"] = deadline
+
+        planned = plan_wan2(baseline, current, fresh, now=START + timedelta(minutes=5))
+        installed = planned["desired_preview"]
+        owned = {**baseline, "baseline": installed, **planned["next_ownership_after_verified_enforcement"]}
+        self.assertEqual(owned["owned"]["expires_at"], deadline)
+        self.assertEqual(plan_wan2(owned, installed, None,
+                                   now=START + timedelta(minutes=19))["desired_preview"], installed)
+        self.assertEqual(plan_wan2(owned, installed, fresh,
+                                   now=START + timedelta(minutes=20))["desired_preview"], current)
+
+        # A fresh publication timestamp cannot turn an old observation into a new one.
+        fresh["registry"]["generated_at"] = timestamp(START + timedelta(minutes=6))
+        self.assertEqual(plan_wan2(baseline, current, fresh,
+                                   now=START + timedelta(minutes=6))["desired_preview"], current)
+        late = timestamp(START + timedelta(minutes=20, seconds=1))
+        fresh["registry"].update(generated_at=timestamp(START), valid_until=late)
+        fresh["entries"][0]["expires_at"] = late
+        self.assertEqual(plan_wan2(baseline, current, fresh, now=START)["desired_preview"], current)
+
     def test_lke_withdrawal_requires_exact_independent_recovery_route(self):
         target = {"kind": "lke", "cluster_id": 1, "recovery_ipv4": RECOVERY}
         current = {"cluster_id": 1, "acl": {"enabled": True, "revision-id": "fixture",
