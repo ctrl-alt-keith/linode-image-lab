@@ -127,6 +127,26 @@ and has no CAS.
 This adapter is for directly managed firewalls; use the separate Terraform
 saved-plan authority for the Browser VM.
 
+`reconcile_lke_wan2` uses the same journal with a separate LKE checkpoint and
+the reviewed relay identity guard. It persists a new revision in the intent
+before PUT and settles only on that revision and the complete enabled policy.
+It preserves IPv6, recovery and every unowned route. Run staged ticks every
+minute regardless of registry delivery. Independently sample
+`python -m linode_image_lab.wan2_health <private-journal>` even when a tick
+fails. Alert on `held_expired`, `expired_unwithdrawn`, `unavailable` or a missed
+health sample, and reconcile exact provider state before clearing a held intent.
+Qualify provider convergence, scheduling and lock behavior before admission.
+
+Last-route ingress canary. With separate approval, bind an isolated disposable
+NodeBalancer and synthetic listener to its own user-managed firewall. Verify
+an explicit IPv4 and IPv6 allow control from known test sources. Remove only
+those canary rules and verify the same enabled attachment, inbound DROP, zero
+inbound rules and bidirectional-family denial while the backend remains
+healthy. Use independent probes through the NodeBalancer frontend and record
+expiry-to-deny time. If any ACL readback differs or either probe still reaches
+the listener, leave production unchanged and reconcile or tear down only the
+canary under its approved scope. This test does not use an empty CCM allowlist.
+
 ## Guarded IPv4 reconciliation
 
 Use summary output for this guarded operation.

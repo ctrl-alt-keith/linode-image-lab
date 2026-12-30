@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .firewall_sync import FirewallRulesClientProtocol, normalize_firewall_rules
 from .wan2_preview import PreviewError, read_document
-from .wan2_reconcile import Document, WriteNotSubmitted, reconcile_wan2
+from .wan2_reconcile import Document, WriteNotSubmitted, optional_registry, reconcile_wan2
 
 
 def _canonical_rules(raw: Document) -> Document:
@@ -45,12 +45,6 @@ def reconcile_ssh_firewall(path: Path, *, client: FirewallRulesClientProtocol, f
             raise PreviewError("firewall identity or status differs from pin")
         return ssh_firewall_baseline(firewall_id, client.get_firewall_rules(firewall_id))
 
-    def current_registry():
-        try:
-            return read_registry()
-        except (OSError, ValueError, RecursionError, HTTPException):
-            return None
-
     def apply_policy(before, desired, deadline):
         try:
             if read_policy() != before or (deadline is not None and now() >= deadline):
@@ -62,5 +56,5 @@ def reconcile_ssh_firewall(path: Path, *, client: FirewallRulesClientProtocol, f
     def matches_enforced(observed, desired):
         return observed == ssh_firewall_baseline(firewall_id, desired)
 
-    return reconcile_wan2(path, read_policy=read_policy, read_registry=current_registry,
+    return reconcile_wan2(path, read_policy=read_policy, read_registry=lambda: optional_registry(read_registry),
                           apply_policy=apply_policy, matches_enforced=matches_enforced, now=now)

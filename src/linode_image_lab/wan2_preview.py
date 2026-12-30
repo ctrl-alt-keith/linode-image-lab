@@ -141,7 +141,7 @@ def _project(current: dict[str, Any], target: dict[str, Any], old: Slot | None,
         if (type(target["cluster_id"]) is not int or target["cluster_id"] <= 0
             or current.get("cluster_id") != target["cluster_id"] or not acl["enabled"] or not acl["revision-id"]):
             raise PreviewError("LKE target identity or recovery policy mismatch")
-        addresses = acl["addresses"]
+        addresses = current["acl"]["addresses"]
     else:
         raise PreviewError("unsupported WAN2 target")
 
