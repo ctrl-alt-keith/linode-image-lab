@@ -101,9 +101,11 @@ Qualify the
 shared filesystem lock across worker instances before using this journal from
 multiple Pods.
 
-The existing 15-minute writer schedules are too slow for a five-minute source.
-Stage a one-minute tick independent of object delivery, with bounded reads and
-write/readback duration. Qualify missed ticks, restart and delayed enforcement
+Require a new observation to be at most five minutes old when it is first
+accepted. An owned slot may last at most 20 minutes from the original
+observation. Keep the expiry tick independent of the 15-minute observation
+schedule and object delivery. Stage a one-minute tick with bounded reads and
+write/readback duration so missed observations still cause prompt withdrawal. Qualify missed ticks, restart and delayed enforcement
 in the isolated canary. A periodic tick cannot guarantee exact-deadline removal
 during provider outage; observe the maximum expiry-to-enforcement delay before
 allowing dynamic access. An empty ingress ACL still needs a documented

@@ -45,7 +45,7 @@ class Slot:
             or address.is_multicast or address.is_reserved):
             raise PreviewError("owned slot requires one public IPv4 host")
         start, end = utc(observed), utc(expires)
-        if not start < end <= start + timedelta(minutes=5):
+        if not start < end <= start + timedelta(minutes=20):
             raise PreviewError("invalid owned slot deadline")
         return cls(cidr, start, end)
 
@@ -90,6 +90,8 @@ def candidate(registry: dict[str, Any] | None, name: str, now: datetime) -> Slot
         slot = Slot.from_values(entry["cidr"], entry["observed_at"], entry["expires_at"])
         deadline = utc(verified.valid_until)
         if not slot.observed <= utc(verified.generated_at) <= now < deadline <= slot.expires:
+            return None
+        if now - slot.observed > timedelta(minutes=5):
             return None
         return Slot(slot.cidr, slot.observed, deadline)
     except (TrustedRegistryError, AttributeError, TypeError, ValueError, KeyError):
